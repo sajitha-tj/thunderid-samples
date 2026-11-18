@@ -170,6 +170,15 @@
       "title": "Wayfinder <accent>Enterprise</accent>",
       "accent": "#FFFFFF",
       "desc": "A B2B travel app where companies sign up as organizations and plug in their own identity provider, built with @thunderid/nextjs."
+    },
+    {
+      "path": "agent-id/personal-agents",
+      "alt": "ThunderID Personal Agents Sample",
+      "badge": "AGENTS SAMPLE",
+      "logo": "vue",
+      "title": "Personal <accent>Agents</accent>",
+      "accent": "#42B883",
+      "desc": "A bank portal where customers register their own AI assistant, which acts for them with only the access they approve, built with @thunderid/vue."
     }
   ]
 }

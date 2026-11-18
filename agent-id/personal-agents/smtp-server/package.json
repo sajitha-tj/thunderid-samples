@@ -1,0 +1,26 @@
+{
+  "name": "@thunderid/personal-agents-mail",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Sample Email: an in-memory mail catcher with a web inbox, which keeps Sample Bank's emails.",
+  "scripts": {
+    "prestart": "vite build",
+    "start": "node src/index.js",
+    "dev": "concurrently \"node --watch src/index.js\" \"vite build --watch\"",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "concurrently": "^10.0.5",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^5.0.4",
+    "vite": "6.4.6"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  }
+}

@@ -1,0 +1,111 @@
+# ThunderID identities for the Sample Bank personal agents sample, imported into the Data Plane.
+#
+# Import it in the Data Plane's Admin Console (Import / Export, then Import) with thunderid-config-dp.env as the
+# environment variables file, after thunderid-config-cp.yaml, once the Data Plane has applied what the Control
+# Plane deployed: the roles refer to the Bank API resource
+# server that file creates. The identities live on the Data Plane, not the Control Plane, so they stay editable
+# there and the bank's admin dashboard can suspend and delete them. Import is upsert by id, so importing again
+# is safe, and brings back demo users that were deleted.
+#
+# What it sets up:
+#   - Three demo users, john, carol and bob, all bank customers, each with their username as the password.
+#   - Two roles: Sample Bank Customer (read and write) for the demo users, and Sample Bank Admin (read, write and
+#     admin) for the administrators' group (BANK_ADMIN_GROUP_ID).
+#   - sample-bank-audit-agent, a standard agent the bank runs for itself, owned by the administrator
+#     (BANK_AUDIT_AGENT_OWNER_ID).
+
+# --- demo users ---------------------------------------------------------------
+
+resource_type: user
+id: sample-bank-john
+type: person
+ouHandle: default
+attributes:
+  username: john
+  email: john@bank.sample.local
+  given_name: John
+  family_name: Anderson
+credentials:
+  password: "john"
+
+---
+resource_type: user
+id: sample-bank-carol
+type: person
+ouHandle: default
+attributes:
+  username: carol
+  email: carol@bank.sample.local
+  given_name: Carol
+  family_name: Clark
+credentials:
+  password: "carol"
+
+---
+resource_type: user
+id: sample-bank-bob
+type: person
+ouHandle: default
+attributes:
+  username: bob
+  email: bob@bank.sample.local
+  given_name: Bob
+  family_name: Brown
+credentials:
+  password: "bob"
+
+---
+# --- roles: customers can read and write, administrators can also administer ---
+
+resource_type: role
+id: sample-bank-customer
+name: Sample Bank Customer
+description: Views the account and makes transfers
+ouHandle: default
+permissions:
+  - resourceServerId: sample-bank-api
+    permissions:
+      - bank:read
+      - bank:write
+assignments:
+  - id: sample-bank-john
+    type: user
+  - id: sample-bank-carol
+    type: user
+  - id: sample-bank-bob
+    type: user
+
+---
+# The administrators' group, which holds ThunderID's administrator: by default the quickstart's Service Desk
+# Administrators group.
+resource_type: role
+id: sample-bank-admin
+name: Sample Bank Admin
+description: Views the account, makes transfers and administers the bank
+ouHandle: default
+permissions:
+  - resourceServerId: sample-bank-api
+    permissions:
+      - bank:read
+      - bank:write
+      - bank:admin
+assignments:
+  - id: {{.BANK_ADMIN_GROUP_ID}}
+    type: group
+
+---
+# --- a standard agent ---------------------------------------------------------
+#
+# An agent the bank runs for itself, owned by ThunderID's administrator. Unlike an assistant it acts for no customer: it has no owner to sign in
+# for it, and only an administrator manages it. The admin dashboard lists it under Other agents, and while it
+# exists ThunderID refuses to delete its owner.
+
+resource_type: agent
+id: sample-bank-audit-agent
+type: default
+ouHandle: default
+owner:
+  id: {{.BANK_AUDIT_AGENT_OWNER_ID}}
+description: Reviews Sample Bank's transactions for unusual activity. Run by the bank, not by a customer.
+attributes:
+  name: sample-bank-audit-agent

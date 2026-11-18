@@ -1,0 +1,25 @@
+{
+  "name": "@thunderid/personal-agents-sample",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Sample Bank: customers connect their own AI assistant, with identity from ThunderID",
+  "license": "Apache-2.0",
+  "type": "module",
+  "workspaces": [
+    "backend",
+    "bank-portal",
+    "smtp-server"
+  ],
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "start": "node scripts/start.mjs",
+    "build": "npm run build -w bank-portal -w smtp-server"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "allowScripts": {
+    "esbuild": true,
+    "core-js": false
+  }
+}

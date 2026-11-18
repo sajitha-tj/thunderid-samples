@@ -1,0 +1,12 @@
+{
+  "name": "@thunderid/personal-agents-bank-api",
+  "private": true,
+  "type": "module",
+  "description": "Sample bank API that accepts ThunderID access tokens",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

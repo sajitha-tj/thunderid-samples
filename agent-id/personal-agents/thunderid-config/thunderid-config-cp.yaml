@@ -1,0 +1,1511 @@
+# ThunderID configuration for the Sample Bank personal agents sample, imported into the Control Plane.
+#
+# Import it in the Control Plane Console (Import / Export, then Import) with thunderid-config-cp.env as the
+# environment variables file, before thunderid-config-dp.yaml. That file holds the values this one shares with
+# the sample's .env, under the same names: the portal's address and client ID, the bank API's resource
+# identifier and client, and the address of Sample Email, the sample's mail catcher. The Control Plane deploys what it holds to the Data
+# Plane the sample runs against, where it is read only. Import is upsert by id, so importing again is safe.
+#
+# What it sets up, in ThunderID's Default project:
+#   - The Sample Bank API resource server, with the permissions bank:read, bank:write and bank:admin.
+#   - The Sample Bank Portal application: a browser app users sign in and sign up to, with the registration
+#     flow that also registers personal assistants.
+#   - The portal's sign-in flow (username and password) and its registration flow, which creates an account or
+#     registers a personal assistant.
+#   - The sign-in flow every assistant the sample registers signs in through, with the owner's username and
+#     password.
+#   - The Sample Bank Assistant Registration application, whose self registration flow an assistant runs to
+#     register itself, and the registration approval flow it calls, which emails the owner a magic link and
+#     asks for their password.
+#   - The Sample Bank API application, the bank API's own client, which it introspects tokens with.
+#   - Sample Email, the sample's mail catcher, as an email connection, which the approval email goes through.
+#   - Allows the portal's origin to call ThunderID from the browser (the cors server configuration).
+
+# --- the bank API -------------------------------------------------------------
+
+resource_type: resource_server
+id: sample-bank-api
+name: Sample Bank API
+description: Sample Bank's account API
+identifier: {{.BANK_API_RESOURCE}}
+ouHandle: default
+projectId: 01900000-0000-7000-8000-000000000002
+delimiter: ":"
+resources:
+  - name: Bank
+    handle: bank
+    actions:
+      - name: Read
+        handle: read
+        description: View balances and transactions
+      - name: Write
+        handle: write
+        description: Make transfers
+      - name: Admin
+        handle: admin
+        description: Administer the bank
+
+---
+# --- sign-in and registration flows for the portal ----------------------------
+#
+# The portal's own sign-in flow, which customers and the administrator sign in to the portal with: a username
+# and password. Assistants sign in through the Sample Bank Assistant Sign-in Flow instead.
+#
+# The portal's registration flow below starts with a choice: create an account, or register a personal
+# assistant. The assistant branch registers the
+# assistant for the user of the token the flow runs with, who must have signed in to the application that runs
+# it. The portal's Register manually form, on its Assistants tab, starts it after sign-in and takes the assistant
+# branch.
+
+resource_type: flow
+id: 01900000-0000-7000-8000-0000000001a1
+name: Sample Bank Portal Sign-in Flow
+handle: sample-bank-portal-sign-in-flow
+flowType: AUTHENTICATION
+ouHandle: default
+projectId: 01900000-0000-7000-8000-000000000002
+nodes:
+- id: start
+  type: START
+  onSuccess: choose_auth_method
+  layout:
+    size:
+      width: 101
+      height: 34
+    position:
+      x: 0
+      y: 200
+- id: choose_auth_method
+  type: PROMPT
+  meta:
+    components:
+    - alt: '{{ t(signin:images.app_logo.alt) }}'
+      category: DISPLAY
+      height: '60'
+      id: image
+      resourceType: ELEMENT
+      src: '{{ meta(application.logoUrl) }}'
+      type: IMAGE
+    - align: center
+      type: TEXT
+      id: text_sign_in
+      label: 'Sign in to {{ meta(application.name) }}'
+      variant: HEADING_1
+    - type: BLOCK
+      id: block_sign_in
+      components:
+      - id: input_username
+        ref: username
+        type: TEXT_INPUT
+        label: '{{ t(signin:forms.credentials.fields.username.label) }}'
+        required: true
+        placeholder: '{{ t(signin:forms.credentials.fields.username.placeholder) }}'
+      - id: input_password
+        ref: password
+        type: PASSWORD_INPUT
+        label: '{{ t(signin:forms.credentials.fields.password.label) }}'
+        required: true
+        placeholder: '{{ t(signin:forms.credentials.fields.password.placeholder) }}'
+      - type: ACTION
+        id: action_sign_in
+        label: '{{ t(signin:forms.credentials.actions.submit.label) }}'
+        variant: PRIMARY
+        eventType: SUBMIT
+  prompts:
+  - inputs:
+    - ref: input_username
+      identifier: username
+      type: TEXT_INPUT
+      required: true
+    - ref: input_password
+      identifier: password
+      type: PASSWORD_INPUT
+      required: true
+    action:
+      ref: action_sign_in
+      nextNode: credentials_auth
+  layout:
+    size:
+      width: 350
+      height: 520
+    position:
+      x: 200
+      y: 0
+- id: credentials_auth
+  type: TASK_EXECUTION
+  executor:
+    name: CredentialsAuthExecutor
+  onSuccess: authorization_check
+  onIncomplete: choose_auth_method
+  layout:
+    size:
+      width: 206
+      height: 113
+    position:
+      x: 680
+      y: 160
+- id: authorization_check
+  type: TASK_EXECUTION
+  executor:
+    name: AuthorizationExecutor
+  onSuccess: auth_assert
+  layout:
+    size:
+      width: 206
+      height: 113
+    position:
+      x: 1960
+      y: 160
+- id: auth_assert
+  type: TASK_EXECUTION
+  executor:
+    name: AuthAssertExecutor
+  onSuccess: end
+  layout:
+    size:
+      width: 206
+      height: 113
+    position:
+      x: 2240
+      y: 160
+- id: end
+  type: END
+  layout:
+    size:
+      width: 85
+      height: 34
+    position:
+      x: 2520
+      y: 200
+---
+# The sign-in an assistant runs when it gets access to the bank, on behalf of its owner: the owner signs in with their
+# username and password, the bank checks what they may grant, and they approve what the assistant may do. It follows
+# ThunderID's personal agent sign-in flow (default-personal-agent-auth-flow), with the sample's wording, which calls
+# the agent the owner's assistant. ThunderID still accepts only the assistant's owner. The registration flows bind it
+# to every assistant they create; {{ meta(application.name) }} is the assistant's name.
+
+resource_type: flow
+id: 01900000-0000-7000-8000-0000000001a5
+name: Sample Bank Assistant Sign-in Flow
+handle: sample-bank-assistant-sign-in-flow
+flowType: AUTHENTICATION
+ouHandle: default
+projectId: 01900000-0000-7000-8000-000000000002
+nodes:
+- id: start
+  type: START
+  onSuccess: prompt_credentials
+  layout:
+    size:
+      width: 85
+      height: 34
+    position:
+      x: 0
+      y: 200
+- id: prompt_credentials
+  type: PROMPT
+  meta:
+    components:
+    - align: center
+      type: TEXT
+      id: heading_credentials
+      label: Sign in to approve your assistant
+      variant: HEADING_1
+    - align: center
+      type: TEXT
+      id: subtitle_credentials
+      label: '{{ meta(application.name) }} asks to act for you at Sample Bank. Sign in with your username and password.'
+      variant: BODY_1
+    - type: BLOCK
+      id: block_credentials
+      components:
+      - id: input_username
+        ref: username
+        type: TEXT_INPUT
+        label: '{{ t(signin:forms.credentials.fields.username.label) }}'
+        required: true
+        placeholder: '{{ t(signin:forms.credentials.fields.username.placeholder) }}'
+      - id: input_password
+        ref: password
+        type: PASSWORD_INPUT
+        label: '{{ t(signin:forms.credentials.fields.password.label) }}'
+        required: true
+        placeholder: '{{ t(signin:forms.credentials.fields.password.placeholder) }}'
+      - type: ACTION
+        id: action_sign_in
+        label: '{{ t(signin:forms.credentials.actions.submit.label) }}'
+        variant: PRIMARY
+        eventType: SUBMIT
+  prompts:
+  - inputs:
+    - ref: input_username
+      identifier: username
+      type: TEXT_INPUT
+      required: true
+    - ref: input_password
+      identifier: password
+      type: PASSWORD_INPUT
+      required: true
+    action:
+      ref: action_sign_in
+      nextNode: credentials_auth
+  layout:
+    size:
+      width: 350
+      height: 400
+    position:
+      x: 200
+      y: 100
+- id: credentials_auth
+  type: TASK_EXECUTION
+  executor:
+    name: CredentialsAuthExecutor
+  onSuccess: authorization_check
+  onIncomplete: prompt_credentials
+  layout:
+    size:
+      width: 206
+      height: 113
+    position:
+      x: 650
+      y: 200
+- id: authorization_check
+  type: TASK_EXECUTION
+  executor:
+    name: AuthorizationExecutor
+  onSuccess: consent_check
+  layout:
+    size:
+      width: 206
+      height: 113
+    position:
+      x: 920
+      y: 280
+- id: consent_check
+  type: TASK_EXECUTION
+  executor:
+    name: ConsentExecutor
+  onSuccess: auth_assert
+  onIncomplete: prompt_consent
+  layout:
+    size:
+      width: 206
+      height: 113
+    position:
+      x: 1200
+      y: 280
+- id: prompt_consent
+  type: PROMPT
+  meta:
+    components:
+    - align: center
+      type: TEXT
+      id: consent_heading
+      label: Approve your assistant
+      variant: HEADING_3
+    - align: center
+      type: TEXT
+      id: consent_assistant_message
+      label: '{{ meta(application.name) }}, your assistant, asks to act for you at Sample Bank.'
+      variant: BODY_1
+    - align: center
+      type: TEXT
+      id: consent_message
+      label: Review what is being requested and choose what to allow.
+      variant: BODY_1
+    - type: BLOCK
+      id: consent_block
+      components:
+      - id: consent_input
+        ref: consent_decisions
+        type: CONSENT_INPUT
+        required: true
+      - type: ACTION
+        id: consent_action_allow
+        label: '{{ t(consent:allow) }}'
+        variant: PRIMARY
+        eventType: SUBMIT
+      - type: ACTION
+        id: consent_action_deny
+        label: '{{ t(consent:deny) }}'
+        variant: SECONDARY
+        eventType: SUBMIT
+  prompts:
+  - inputs:
+    - ref: consent_input
+      identifier: consent_decisions
+      type: CONSENT_INPUT
+      required: true
+    action:
+      ref: consent_action_allow
+      nextNode: consent_check
+  - inputs:
+    - ref: consent_input
+      identifier: consent_decisions
+      type: CONSENT_INPUT
+      required: true
+    action:
+      ref: consent_action_deny
+      nextNode: consent_check
+  layout:
+    size:
+      width: 350
+      height: 420
+    position:
+      x: 1200
+      y: 480
+- id: auth_assert
+  type: TASK_EXECUTION
+  executor:
+    name: AuthAssertExecutor
+  onSuccess: end
+  layout:
+    size:
+      width: 206
+      height: 113
+    position:
+      x: 1640
+      y: 280
+- id: end
+  type: END
+  layout:
+    size:
+      width: 85
+      height: 34
+    position:
+      x: 1920
+      y: 300
+---
+resource_type: flow
+id: 01900000-0000-7000-8000-0000000001a2
+name: Sample Bank Portal Registration Flow
+handle: sample-bank-portal-registration-flow
+flowType: REGISTRATION
+ouHandle: default
+projectId: 01900000-0000-7000-8000-000000000002
+nodes:
+- id: start
+  type: START
+  onSuccess: prompt_registration_choice
+  layout:
+    size:
+      width: 101
+      height: 34
+    position:
+      x: 0
+      y: 480
+- id: prompt_registration_choice
+  type: PROMPT
+  meta:
+    components:
+    - alt: '{{ t(signup:images.app_logo.alt) }}'
+      category: DISPLAY
+      height: '60'
+      id: image
+      resourceType: ELEMENT
+      src: '{{ meta(application.logoUrl) }}'
+      type: IMAGE
+    - align: center
+      type: TEXT
+      id: heading_registration_choice
+      label: Get Started
+      variant: HEADING_1
+    - type: BLOCK
+      id: block_registration_choice
+      components:
+      - type: ACTION
+        id: action_register_user
+        label: Create an account
+        variant: PRIMARY
+        eventType: SUBMIT
+      - type: ACTION
+        id: action_register_personal_agent
+        label: Register a personal assistant
+        variant: SECONDARY
+        eventType: SUBMIT
+  prompts:
+  - action:
+      ref: action_register_user
+      nextNode: user_type_resolver
+  - action:
+      ref: action_register_personal_agent
+      nextNode: agent_type_resolution
+  layout:
+    size:
+      width: 350
+      height: 320
+    position:
+      x: 180
+      y: 380
+
+# User branch: as the default registration flow.
+- id: user_type_resolver
+  type: TASK_EXECUTION
+  executor:
+    name: UserTypeResolver
+  onSuccess: prompt_credentials
+  onIncomplete: prompt_usertype
+  layout:
+    size:
+      width: 206
+      height: 113
+    position:
+      x: 640
+      y: 0
+- id: prompt_usertype
+  type: PROMPT
+  meta:
+    components:
+    - align: center
+      type: TEXT
+      id: heading_usertype
+      label: '{{ t(signup:forms.user_type.title) }}'
+      variant: HEADING_1
+    - type: BLOCK
+      id: block_usertype
+      components:
+      - type: SELECT
+        id: usertype_input
+        ref: userType
+        label: '{{ t(signup:forms.user_type.fields.user_type.label) }}'
+        placeholder: '{{ t(signup:forms.user_type.fields.user_type.placeholder) }}'
+        required: true
+        options: []
+      - type: ACTION
+        id: action_usertype
+        label: '{{ t(signup:forms.user_type.actions.continue.label) }}'
+        variant: PRIMARY
+        eventType: SUBMIT
+  prompts:
+  - inputs:
+    - ref: usertype_input
+      identifier: userType
+      type: SELECT
+      required: true
+    action:
+      ref: action_usertype
+      nextNode: user_type_resolver
+  layout:
+    size:
+      width: 350
+      height: 320
+    position:
+      x: 640
+      y: -400
+- id: prompt_credentials
+  type: PROMPT
+  meta:
+    components:
+    - align: center
+      type: TEXT
+      id: heading_credentials
+      label: '{{ t(signup:forms.credentials.title) }}'
+      variant: HEADING_1
+    - type: BLOCK
+      id: block_credentials
+      components:
+      - type: TEXT_INPUT
+        id: input_username
+        ref: username
+        label: '{{ t(signup:forms.credentials.fields.username.label) }}'
+        placeholder: '{{ t(signup:forms.credentials.fields.username.placeholder) }}'
+        required: true
+      - type: PASSWORD_INPUT
+        id: input_password
+        ref: password
+        label: '{{ t(signup:forms.credentials.fields.password.label) }}'
+        placeholder: '{{ t(signup:forms.credentials.fields.password.placeholder) }}'
+        required: true
+      - type: ACTION
+        id: action_credentials
+        label: '{{ t(signup:forms.credentials.actions.continue.label) }}'
+        variant: PRIMARY
+        eventType: SUBMIT
+  prompts:
+  - inputs:
+    - ref: input_username
+      identifier: username
+      type: TEXT_INPUT
+      required: true
+    - ref: input_password
+      identifier: password
+      type: PASSWORD_INPUT
+      required: true
+    action:
+      ref: action_credentials
+      nextNode: credentials_auth
+  layout:
+    size:
+      width: 350
+      height: 400
+    position:
+      x: 920
+      y: -400
+- id: credentials_auth
+  type: TASK_EXECUTION
+  executor:
+    name: CredentialsAuthExecutor
+  onSuccess: user_provisioning
+  onFailure: prompt_credentials
+  layout:
+    size:
+      width: 206
+      height: 113
+    position:
+      x: 1200
+      y: 0
+- id: user_provisioning
+  type: TASK_EXECUTION
+  executor:
+    name: ProvisioningExecutor
+  onSuccess: end
+  onIncomplete: prompt_schema_attrs
+  layout:
+    size:
+      width: 206
+      height: 113
+    position:
+      x: 1480
+      y: 0
+- id: prompt_schema_attrs
+  type: PROMPT
+  meta:
+    components:
+    - align: center
+      type: TEXT
+      id: heading_schema_attrs
+      label: '{{ t(signup:forms.user_info.title) }}'
+      variant: HEADING_1
+    - type: BLOCK
+      id: block_dynamic_user_inputs
+      components:
+      - type: DYNAMIC_INPUT_PLACEHOLDER
+        id: dynamic_inputs
+      - type: ACTION
+        id: action_schema_attrs
+        label: '{{ t(signup:forms.user_info.actions.continue.label) }}'
+        variant: PRIMARY
+        eventType: SUBMIT
+  prompts:
+  - inputs: []
+    action:
+      ref: action_schema_attrs
+      nextNode: user_provisioning
+  layout:
+    size:
+      width: 350
+      height: 320
+    position:
+      x: 1480
+      y: -400
+
+# Personal assistant branch: register the agent for the signed-in user, who becomes its owner. The provisioning
+# step fixes the agent's kind, so the branch registers only a personal agent.
+- id: agent_type_resolution
+  type: TASK_EXECUTION
+  properties:
+    allowedAgentTypes:
+    - default
+  executor:
+    name: AgentTypeResolver
+  onSuccess: agent_provisioning
+  layout:
+    size:
+      width: 206
+      height: 113
+    position:
+      x: 1240
+      y: 910
+- id: prompt_agent_details
+  type: PROMPT
+  meta:
+    components:
+    - align: left
+      type: TEXT
+      id: text_header_agent_details
+      label: Register your assistant
+      variant: HEADING_1
+    - align: left
+      type: TEXT
+      id: text_subtitle_agent_details
+      label: The assistant acts only for you. Describe it, tell us where to send you back after you approve it, and give its public key if it has one.
+      variant: HEADING_6
+    - type: BLOCK
+      id: block_agent_details
+      components:
+      - type: DYNAMIC_INPUT_PLACEHOLDER
+        id: dynamic_agent_inputs
+      - id: input_agent_redirect_uris
+        ref: redirectUris
+        type: TEXT_INPUT
+        label: Redirect URIs
+        required: true
+        placeholder: Where to send you back after you approve the assistant. Separate several with commas
+      - id: input_agent_jwks_uri
+        ref: jwksUri
+        type: TEXT_INPUT
+        label: JWKS URI
+        required: false
+        placeholder: Optional. The URI that serves the assistant's public keys
+      - id: input_agent_public_key
+        ref: publicKey
+        type: TEXT_INPUT
+        label: Public Key
+        required: false
+        placeholder: Optional. The assistant's public keys as a JWKS document
+      - type: ACTION
+        id: action_agent_details
+        label: Register Assistant
+        variant: PRIMARY
+        eventType: SUBMIT
+  prompts:
+  - inputs:
+    - ref: input_agent_redirect_uris
+      identifier: redirectUris
+      type: TEXT_INPUT
+      required: true
+    - ref: input_agent_jwks_uri
+      identifier: jwksUri
+      type: TEXT_INPUT
+      required: false
+    - ref: input_agent_public_key
+      identifier: publicKey
+      type: TEXT_INPUT
+      required: false
+    action:
+      ref: action_agent_details
+      nextNode: agent_provisioning
+  layout:
+    size:
+      width: 350
+      height: 500
+    position:
+      x: 1520
+      y: 400
+- id: agent_provisioning
+  type: TASK_EXECUTION
+  properties:
+    includeOptional: true
+  executor:
+    name: ProvisioningExecutor
+    inputs:
+    - identifier: kind
+      type: TEXT_INPUT
+      required: true
+      defaultValue: personal-assistant
+      constant: true
+    # The assistant signs in through the sample's sign-in flow, whose pages call it the owner's assistant.
+    - identifier: authFlowHandle
+      type: TEXT_INPUT
+      required: true
+      defaultValue: sample-bank-assistant-sign-in-flow
+      constant: true
+    # Every assistant gets a robot as its logo.
+    - identifier: logoUrl
+      type: TEXT_INPUT
+      required: true
+      defaultValue: "emoji:🤖"
+      constant: true
+  onSuccess: agent_credentials
+  onIncomplete: prompt_agent_details
+  onFailure: prompt_agent_details
+  layout:
+    size:
+      width: 206
+      height: 113
+    position:
+      x: 1520
+      y: 910
+- id: agent_credentials
+  type: PROMPT
+  meta:
+    components:
+    - align: left
+      type: TEXT
+      id: agent_credentials_heading
+      label: Assistant Registered Successfully
+      variant: HEADING_1
+      color: SUCCESS
+    - align: left
+      type: TEXT
+      id: agent_credentials_message
+      label: Copy these values now. When no key was given, the client secret is shown only once and cannot be retrieved later.
+      variant: HEADING_6
+    - type: COPYABLE_TEXT
+      id: agent_credentials_client_id
+      label: Assistant identifier
+      source: clientId
+    - type: COPYABLE_TEXT
+      id: agent_credentials_client_secret
+      label: '{{ t(agentOnboarding:forms.credentials.client_secret_label) }}'
+      source: clientSecret
+      masked: true
+  message: Assistant registered successfully
+  next: end
+  layout:
+    size:
+      width: 350
+      height: 520
+    position:
+      x: 1800
+      y: 800
+- id: end
+  type: END
+  layout:
+    size:
+      width: 85
+      height: 34
+    position:
+      x: 2160
+      y: 480
+
+---
+# --- an assistant registering itself ------------------------------------------
+#
+# The approval an assistant's registration needs from its owner, which the self registration flow below
+# calls. It takes the owner's email, which the assistant gives, and emails the owner a magic link to
+# ThunderID's sign-in pages. Opening the link there verifies it, the owner confirms with their password, and
+# that signs the owner in to the calling flow, which goes on in the owner's browser, so the assistant never
+# sees the link or holds a token of theirs. An email that is no user's gets nothing, so the assistant cannot
+# tell whether an address belongs to a user.
+
+resource_type: flow
+id: 01900000-0000-7000-8000-0000000001a3
+name: Sample Bank Assistant Registration Approval Flow
+handle: sample-bank-assistant-registration-approval-flow
+flowType: AUTHENTICATION
+ouHandle: default
+projectId: 01900000-0000-7000-8000-000000000002
+nodes:
+- id: start
+  type: START
+  onSuccess: prompt_email
+  layout:
+    size:
+      width: 101
+      height: 34
+    position:
+      x: 0
+      y: 200
+- id: prompt_email
+  type: PROMPT
+  meta:
+    components:
+    - align: center
+      type: TEXT
+      id: text_approve_registration
+      label: Approve your assistant's registration
+      variant: HEADING_1
+    - type: BLOCK
+      id: block_email
+      components:
+      - id: input_email
+        ref: email
+        type: EMAIL_INPUT
+        label: Owner's email
+        required: true
+      - type: ACTION
+        id: action_send_link
+        label: Email the owner a link
+        variant: PRIMARY
+        eventType: SUBMIT
+  prompts:
+  - inputs:
+    - ref: input_email
+      identifier: email
+      type: EMAIL_INPUT
+      required: true
+    action:
+      ref: action_send_link
+      nextNode: generate_link
+  layout:
+    size:
+      width: 350
+      height: 300
+    position:
+      x: 200
+      y: 0
+# With no magicLinkURL, the link opens the callback page of ThunderID's sign-in pages (the gate), which
+# verifies it and carries on with the flow. It lasts 5 minutes.
+- id: generate_link
+  type: TASK_EXECUTION
+  properties:
+    tokenExpiry: 300
+  executor:
+    name: MagicLinkExecutor
+    mode: generate
+    inputs:
+    - identifier: email
+      type: EMAIL_INPUT
+      required: true
+  onSuccess: send_link
+  layout:
+    size:
+      width: 206
+      height: 113
+    position:
+      x: 640
+      y: 175
+- id: send_link
+  type: TASK_EXECUTION
+  properties:
+    emailTemplate: magic-link
+    senderId: 01990000-ba4c-7000-8000-000000000010
+  executor:
+    name: EmailExecutor
+    mode: send
+    inputs:
+    - identifier: email
+      type: EMAIL_INPUT
+      required: true
+  onSuccess: verify_link
+  layout:
+    size:
+      width: 206
+      height: 113
+    position:
+      x: 920
+      y: 175
+# Asks for the link's token, which the gate submits when the owner opens the link, and signs in the user the
+# link was sent to.
+- id: verify_link
+  type: TASK_EXECUTION
+  executor:
+    name: MagicLinkExecutor
+    mode: verify
+  onSuccess: prompt_password
+  layout:
+    size:
+      width: 206
+      height: 113
+    position:
+      x: 1200
+      y: 175
+# Having the link is not enough: the owner confirms with their password, as in ThunderID's CIBA flow. The link was
+# sent to a user the flow already identified, so the step asks only for the password and checks it against that
+# user. A wrong password asks again.
+- id: prompt_password
+  type: PROMPT
+  meta:
+    components:
+    - align: center
+      type: TEXT
+      id: text_confirm_heading
+      label: Confirm it's you
+      variant: HEADING_1
+    - align: center
+      type: TEXT
+      id: text_confirm_message
+      label: Enter your password to approve your assistant's registration.
+      variant: HEADING_6
+    - type: BLOCK
+      id: block_password
+      components:
+      - id: input_password
+        ref: password
+        type: PASSWORD_INPUT
+        label: Password
+        required: true
+      - type: ACTION
+        id: action_confirm
+        label: Continue
+        variant: PRIMARY
+        eventType: SUBMIT
+  prompts:
+  - inputs:
+    - ref: input_password
+      identifier: password
+      type: PASSWORD_INPUT
+      required: true
+    action:
+      ref: action_confirm
+      nextNode: credentials_auth
+  layout:
+    size:
+      width: 350
+      height: 400
+    position:
+      x: 1480
+      y: 0
+- id: credentials_auth
+  type: TASK_EXECUTION
+  executor:
+    name: CredentialsAuthExecutor
+  onSuccess: auth_assert
+  onIncomplete: prompt_password
+  layout:
+    size:
+      width: 206
+      height: 113
+    position:
+      x: 1920
+      y: 175
+- id: auth_assert
+  type: TASK_EXECUTION
+  executor:
+    name: AuthAssertExecutor
+  onSuccess: end
+  layout:
+    size:
+      width: 206
+      height: 113
+    position:
+      x: 2200
+      y: 175
+- id: end
+  type: END
+  layout:
+    size:
+      width: 85
+      height: 34
+    position:
+      x: 2480
+      y: 200
+---
+# The registration an assistant starts for itself, through the Sample Bank Assistant Registration application, and its
+# owner finishes in ThunderID's sign-in pages. The assistant answers its details: its name and the agent type's
+# other attributes, its redirect URI and its JWKS URI. The flow then calls the approval flow, which emails the
+# owner a link. Opening it signs the owner in to this flow, which makes them the agent's owner, and the rest of
+# the flow runs in the owner's browser: they approve, and the page that follows shows the assistant identifier (the
+# agent's OAuth client ID), which they paste back to the assistant.
+#
+# ThunderID returns that identifier only in the response to the request that creates the agent, and keeps it no
+# longer, so the agent is created when the owner clicks Approve, and the page that request returns shows it.
+# The flow fixes the agent's kind, so it registers only a personal agent, whatever the assistant sends. It
+# requires a JWKS URI, so the agent signs in with its key and there is no client secret for the owner to carry.
+# The assistant starts the flow with verbose on, since the gate draws its pages from the flow's components and
+# a flow keeps the verbose setting it started with.
+resource_type: flow
+id: 01900000-0000-7000-8000-0000000001a4
+name: Sample Bank Assistant Self Registration Flow
+handle: sample-bank-assistant-self-registration-flow
+flowType: REGISTRATION
+ouHandle: default
+projectId: 01900000-0000-7000-8000-000000000002
+nodes:
+- id: start
+  type: START
+  onSuccess: prompt_agent_details
+  layout:
+    size:
+      width: 101
+      height: 34
+    position:
+      x: 0
+      y: 200
+# Answered by the assistant through the flow API, before the owner is involved. A prompt before the agent is
+# provisioned cannot ask for the agent type's attributes by itself, so it names the default type's. The
+# patterns hold the type's choices, so a value outside them is refused before the owner is emailed.
+- id: prompt_agent_details
+  type: PROMPT
+  meta:
+    components:
+    - align: left
+      type: TEXT
+      id: text_header_agent_details
+      label: Register your assistant
+      variant: HEADING_1
+    - type: BLOCK
+      id: block_agent_details
+      components:
+      - id: input_agent_name
+        ref: name
+        type: TEXT_INPUT
+        label: Name
+        required: true
+      - id: input_agent_model_provider
+        ref: modelProvider
+        type: TEXT_INPUT
+        label: Model Provider
+        required: false
+      - id: input_agent_redirect_uris
+        ref: redirectUris
+        type: TEXT_INPUT
+        label: Redirect URIs
+        required: true
+      - id: input_agent_jwks_uri
+        ref: jwksUri
+        type: TEXT_INPUT
+        label: JWKS URI
+        required: true
+      - type: ACTION
+        id: action_agent_details
+        label: Continue
+        variant: PRIMARY
+        eventType: SUBMIT
+  prompts:
+  - inputs:
+    - ref: input_agent_name
+      identifier: name
+      type: TEXT_INPUT
+      required: true
+    - ref: input_agent_model_provider
+      identifier: modelProvider
+      type: TEXT_INPUT
+      required: false
+      validation:
+      - type: regex
+        value: ^(openai|anthropic|gemini|mistral|custom)$
+        message: 'Model provider must be one of: openai, anthropic, gemini, mistral, custom'
+    - ref: input_agent_redirect_uris
+      identifier: redirectUris
+      type: TEXT_INPUT
+      required: true
+    - ref: input_agent_jwks_uri
+      identifier: jwksUri
+      type: TEXT_INPUT
+      required: true
+    action:
+      ref: action_agent_details
+      nextNode: call_owner_approval
+  layout:
+    size:
+      width: 350
+      height: 560
+    position:
+      x: 200
+      y: -200
+- id: call_owner_approval
+  type: CALL
+  flow:
+    ref: 01900000-0000-7000-8000-0000000001a3
+  onSuccess: prompt_approve
+  layout:
+    size:
+      width: 206
+      height: 113
+    position:
+      x: 640
+      y: 175
+# From here the flow runs in the owner's browser, on the gate's sign-in page that the emailed link opened.
+- id: prompt_approve
+  type: PROMPT
+  meta:
+    components:
+    - alt: '{{ t(signin:images.app_logo.alt) }}'
+      category: DISPLAY
+      height: '60'
+      id: image_prompt_approve
+      resourceType: ELEMENT
+      src: '{{ meta(application.logoUrl) }}'
+      type: IMAGE
+    - align: center
+      type: TEXT
+      id: text_header_approve
+      label: Approve your assistant
+      variant: HEADING_1
+    - align: center
+      type: TEXT
+      id: text_approve_message
+      label: Your assistant asked Sample Bank to register it as your assistant. Approve only if you asked it
+        to. Registering gives it no access to your account; the first time it needs the bank, it asks you to
+        approve what it may do.
+      variant: BODY_1
+    - type: BLOCK
+      id: block_approve
+      components:
+      - type: ACTION
+        id: action_approve
+        label: Approve
+        variant: PRIMARY
+        eventType: SUBMIT
+      - type: ACTION
+        id: action_decline
+        label: Decline
+        variant: OUTLINED
+        eventType: SUBMIT
+  prompts:
+  - inputs: []
+    action:
+      ref: action_approve
+      nextNode: user_type_resolution
+  - inputs: []
+    action:
+      ref: action_decline
+      nextNode: registration_declined
+  layout:
+    size:
+      width: 350
+      height: 300
+    position:
+      x: 920
+      y: -100
+# ThunderID requires every registration flow to have a user type resolver. This flow registers only agents, so
+# the step never runs: its condition never holds, and the flow goes on to the agent's type.
+- id: user_type_resolution
+  type: TASK_EXECUTION
+  condition:
+    key: never
+    value: always
+    onSkip: agent_type_resolution
+  executor:
+    name: UserTypeResolver
+  onSuccess: agent_type_resolution
+  layout:
+    size:
+      width: 206
+      height: 113
+    position:
+      x: 1340
+      y: 400
+- id: agent_type_resolution
+  type: TASK_EXECUTION
+  properties:
+    allowedAgentTypes:
+    - default
+  executor:
+    name: AgentTypeResolver
+  onSuccess: agent_provisioning
+  layout:
+    size:
+      width: 206
+      height: 113
+    position:
+      x: 1340
+      y: 175
+- id: agent_provisioning
+  type: TASK_EXECUTION
+  properties:
+    includeOptional: true
+  executor:
+    name: ProvisioningExecutor
+    inputs:
+    - identifier: kind
+      type: TEXT_INPUT
+      required: true
+      defaultValue: personal-assistant
+      constant: true
+    # The assistant signs in through the sample's sign-in flow, whose pages call it the owner's assistant.
+    - identifier: authFlowHandle
+      type: TEXT_INPUT
+      required: true
+      defaultValue: sample-bank-assistant-sign-in-flow
+      constant: true
+    # Every assistant gets a robot as its logo.
+    - identifier: logoUrl
+      type: TEXT_INPUT
+      required: true
+      defaultValue: "emoji:🤖"
+      constant: true
+  onSuccess: agent_registered
+  onIncomplete: fix_agent_details
+  onFailure: fix_agent_details
+  layout:
+    size:
+      width: 206
+      height: 113
+    position:
+      x: 1620
+      y: 175
+# Shown to the owner when the details the assistant gave cannot register it, such as a name another agent
+# already has. The owner changes them here, and the flow tries again.
+- id: fix_agent_details
+  type: PROMPT
+  meta:
+    components:
+    - alt: '{{ t(signin:images.app_logo.alt) }}'
+      category: DISPLAY
+      height: '60'
+      id: image_fix_agent_details
+      resourceType: ELEMENT
+      src: '{{ meta(application.logoUrl) }}'
+      type: IMAGE
+    - align: center
+      type: TEXT
+      id: text_header_fix_agent_details
+      label: Check your assistant's details
+      variant: HEADING_1
+    - type: BLOCK
+      id: block_fix_agent_details
+      components:
+      - type: DYNAMIC_INPUT_PLACEHOLDER
+        id: dynamic_agent_inputs
+      - id: input_fix_agent_name
+        ref: name
+        type: TEXT_INPUT
+        label: Name
+        required: true
+      - type: ACTION
+        id: action_fix_agent_details
+        label: Register assistant
+        variant: PRIMARY
+        eventType: SUBMIT
+  prompts:
+  - inputs:
+    - ref: input_fix_agent_name
+      identifier: name
+      type: TEXT_INPUT
+      required: true
+    action:
+      ref: action_fix_agent_details
+      nextNode: agent_provisioning
+  layout:
+    size:
+      width: 350
+      height: 320
+    position:
+      x: 1620
+      y: -350
+# The assistant identifier is shown once: the page cannot get it again. The copy field is a top-level component, since the
+# gate draws it only there.
+- id: agent_registered
+  type: PROMPT
+  meta:
+    components:
+    - alt: '{{ t(signin:images.app_logo.alt) }}'
+      category: DISPLAY
+      height: '60'
+      id: image_agent_registered
+      resourceType: ELEMENT
+      src: '{{ meta(application.logoUrl) }}'
+      type: IMAGE
+    - align: center
+      type: TEXT
+      id: text_header_agent_registered
+      label: Your assistant is registered
+      variant: HEADING_1
+    - align: center
+      type: TEXT
+      id: text_agent_registered_message
+      label: Copy the assistant identifier and paste it into your conversation with your assistant to finish its
+        setup. This page shows it only once. You can then close this page.
+      variant: BODY_1
+    - type: COPYABLE_TEXT
+      id: copy_agent_client_id
+      label: Assistant identifier
+      source: clientId
+  message: Assistant registered
+  next: registration_finished
+  layout:
+    size:
+      width: 350
+      height: 360
+    position:
+      x: 1900
+      y: -100
+- id: registration_declined
+  type: PROMPT
+  meta:
+    components:
+    - alt: '{{ t(signin:images.app_logo.alt) }}'
+      category: DISPLAY
+      height: '60'
+      id: image_registration_declined
+      resourceType: ELEMENT
+      src: '{{ meta(application.logoUrl) }}'
+      type: IMAGE
+    - align: center
+      type: TEXT
+      id: text_header_registration_declined
+      label: Registration declined
+      variant: HEADING_1
+    - align: center
+      type: TEXT
+      id: text_registration_declined_message
+      label: Your assistant is not registered. You can close this page.
+      variant: BODY_1
+  message: Registration declined
+  next: registration_finished
+  layout:
+    size:
+      width: 350
+      height: 200
+    position:
+      x: 1340
+      y: -450
+# A page that leads straight to the end completes the flow, and the gate's sign-in page then leaves it at once.
+# So the two pages above stop here instead, and the owner closes them. The flow reaches this step only if the
+# owner reloads one of them, and then ends.
+- id: registration_finished
+  type: PROMPT
+  meta:
+    components:
+    - alt: '{{ t(signin:images.app_logo.alt) }}'
+      category: DISPLAY
+      height: '60'
+      id: image_registration_finished
+      resourceType: ELEMENT
+      src: '{{ meta(application.logoUrl) }}'
+      type: IMAGE
+    - align: center
+      type: TEXT
+      id: text_header_registration_finished
+      label: Registration finished
+      variant: HEADING_1
+    - align: center
+      type: TEXT
+      id: text_registration_finished_message
+      label: You can close this page.
+      variant: BODY_1
+  message: Registration finished
+  next: end
+  layout:
+    size:
+      width: 350
+      height: 200
+    position:
+      x: 2320
+      y: -100
+- id: end
+  type: END
+  layout:
+    size:
+      width: 85
+      height: 34
+    position:
+      x: 2760
+      y: 200
+
+---
+# --- the bank portal ----------------------------------------------------------
+
+resource_type: application
+id: 01990000-ba4c-7000-8000-000000000002
+name: Sample Bank Portal
+description: Sample Bank's portal for customers and their assistants
+type: browser
+ouHandle: default
+projectId: 01900000-0000-7000-8000-000000000002
+url: {{.BANK_PORTAL_URL}}
+# The sign-in and sign-up pages show the application's logo. Without one the gate shows a broken image, so
+# the portal uses an emoji, which the gate draws as text.
+logoUrl: "emoji:🏦"
+authFlowHandle: sample-bank-portal-sign-in-flow
+registrationFlowHandle: sample-bank-portal-registration-flow
+isRegistrationFlowEnabled: true
+allowedUserTypes:
+  - person
+inboundAuthConfig:
+  - type: oauth2
+    config:
+      clientId: {{.BANK_PORTAL_CLIENT_ID}}
+      # The customer pages sign in at the portal's root, and the admin dashboard at its first page.
+      redirectUris:
+        - {{.BANK_PORTAL_URL}}
+        - {{.BANK_PORTAL_URL}}/admin/users
+      postLogoutRedirectUris:
+        - {{.BANK_PORTAL_URL}}
+      grantTypes:
+        - authorization_code
+        - refresh_token
+      responseTypes:
+        - code
+      pkceRequired: true
+      tokenEndpointAuthMethod: none
+      publicClient: true
+      token:
+        accessToken:
+          userConfig:
+            # ThunderID lists an owner's agents (GET /users/me/agents) only in the organization unit the token
+            # names, so the portal's token carries it.
+            attributes:
+              - ouId
+        idToken:
+          validityPeriod: 3600
+          userAttributes:
+            - given_name
+            - family_name
+            - email
+            - username
+            - groups
+      scopeClaims:
+        profile:
+          - given_name
+          - family_name
+          - username
+        email:
+          - email
+        group:
+          - groups
+
+---
+# --- the assistant registration application -------------------------------------
+#
+# An assistant starts its registration by running this application's self registration flow through
+# ThunderID's flow API, and its owner finishes it in ThunderID's sign-in pages, from a link in an email. The
+# application has no OAuth client, so it issues no tokens. It binds the approval flow as its sign-in flow,
+# since the sign-in flow an application's flows call must be the one it binds.
+
+resource_type: application
+id: 01990000-ba4c-7000-8000-000000000004
+name: Sample Bank Assistant Registration
+description: Runs the registration an assistant starts for itself, which its owner approves from an email
+type: custom
+ouHandle: default
+projectId: 01900000-0000-7000-8000-000000000002
+logoUrl: "emoji:🏦"
+authFlowHandle: sample-bank-assistant-registration-approval-flow
+registrationFlowHandle: sample-bank-assistant-self-registration-flow
+isRegistrationFlowEnabled: true
+allowedUserTypes:
+  - person
+
+---
+# --- email ----------------------------------------------------------------------
+#
+# The approval email goes through Sample Email, the sample's mail catcher (smtp-server/), which keeps every
+# message in its web inbox instead of delivering it. The approval flow names this connection as its sender, and sends ThunderID's own magic link email: the Console's import does not take
+# notification templates, so the sample does not bring one of its own.
+
+resource_type: connection
+id: 01990000-ba4c-7000-8000-000000000010
+type: email-smtp
+ouHandle: default
+name: Sample Email
+description: The sample's mail catcher, which keeps every message in its web inbox instead of delivering it
+host: {{.SMTP_HOST}}
+port: {{.SMTP_PORT}}
+fromAddress: no-reply@bank.sample.local
+fromName: Sample Bank
+# Sample Email has no TLS and takes mail without signing in, and ThunderID never sends credentials over
+# a plaintext connection, so the connection uses none.
+tls: none
+authentication:
+  type: none
+
+---
+# --- the bank API's own client --------------------------------------------------
+#
+# The bank API checks every token with ThunderID's introspection endpoint, so a token that was revoked (an
+# owner or administrator suspended the agent, or the account was suspended or deleted) stops working at once,
+# not when it expires. Introspection needs client authentication, so the bank API has a client of its own.
+# Its client ID and secret are not in this file: the import takes them from thunderid-config-cp.env, and the
+# bank API reads the same values from the sample's .env.
+
+resource_type: application
+id: 01990000-ba4c-7000-8000-000000000003
+name: Sample Bank API
+description: The Sample Bank API's own client, used to introspect the tokens it is given
+type: m2m
+ouHandle: default
+projectId: 01900000-0000-7000-8000-000000000002
+# An emoji logo, like the portal's, so the application shows an icon instead of a broken image.
+logoUrl: "emoji:🏦"
+inboundAuthConfig:
+  - type: oauth2
+    config:
+      clientId: {{.BANK_API_CLIENT_ID}}
+      clientSecret: {{.BANK_API_CLIENT_SECRET}}
+      grantTypes:
+        - client_credentials
+      tokenEndpointAuthMethod: client_secret_basic
+      publicClient: false
+
+---
+# --- let the portal call ThunderID from the browser ---------------------------
+#
+# The Vue SDK calls ThunderID's discovery, token and user endpoints from the browser, so the portal's
+# origin (BANK_PORTAL_URL) must be allowed. The Control Plane deploys this list to the Data Plane, and importing it replaces the
+# whole list instead of adding to it. So it also keeps the origins the quickstart's own pages call from: the Data
+# Plane (https://localhost:8090) and, when ThunderID runs from source with make run, its Gate, Admin Console and
+# Control Plane Console dev servers (5190, 5192 and 5193). Add any other origin you need before importing.
+
+resource_type: server_config
+name: cors
+value:
+  allowedOrigins:
+    - {{.BANK_PORTAL_URL}}
+    - https://localhost:8090
+    - https://localhost:5190
+    - https://localhost:5192
+    - https://localhost:5193
