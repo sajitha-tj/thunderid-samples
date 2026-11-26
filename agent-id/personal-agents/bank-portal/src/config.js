@@ -15,14 +15,4 @@ export const config = {
   // `group` puts the user's groups in the ID token, so the portal can tell an administrator. `system` is
   // granted only to users who hold it, and only on a token for ThunderID's own API (see systemResource).
   scopes: ['openid', 'profile', 'email', 'group', 'bank:read', 'bank:write', 'system'],
-  // ThunderID's built-in administration flows, which every ThunderID has under these IDs. Administrators
-  // suspend, lift and unlock accounts by running them; there are no direct endpoints.
-  flows: {
-    userSuspend: '01900000-0000-7000-8000-000000000088',
-    userUnsuspend: '01900000-0000-7000-8000-000000000089',
-    userUnlock: '01900000-0000-7000-8000-000000000087',
-    agentSuspend: '01900000-0000-7000-8000-000000000082',
-    agentUnsuspend: '01900000-0000-7000-8000-000000000083',
-    agentUnlock: '01900000-0000-7000-8000-000000000086',
-  },
 };

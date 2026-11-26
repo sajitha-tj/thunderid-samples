@@ -9,7 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@thunderid/vue": "1.23.0",
+    "@thunderid/vue": "file:vendor/thunderid-vue-1.21.1.tgz",
     "vue": "3.5.45",
     "vue-router": "4.6.5"
   },

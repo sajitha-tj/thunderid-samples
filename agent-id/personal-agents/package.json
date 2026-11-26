@@ -21,5 +21,9 @@
   "allowScripts": {
     "esbuild": true,
     "core-js": false
+  },
+  "overrides": {
+    "@thunderid/browser": "file:bank-portal/vendor/thunderid-browser-1.21.1.tgz",
+    "@thunderid/javascript": "file:bank-portal/vendor/thunderid-javascript-1.22.1.tgz"
   }
 }

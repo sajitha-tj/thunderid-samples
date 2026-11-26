@@ -1,44 +1,25 @@
 // Copyright 2026 The ThunderID Authors
 // SPDX-License-Identifier: Apache-2.0
 
-// ThunderID's REST APIs, through the dev server's /thunderid proxy. The owner's self-service calls take the
-// customer's token; the admin calls take the administrator's token, which carries the system scope.
+// The admin dashboard's calls to ThunderID's management API, made with the ThunderID JavaScript SDK. They take
+// the administrator's token, which carries the system scope. The owner's own assistants are managed by the
+// SDK's personal agent components, which call /users/me/agents with the customer's token.
+import {
+  createAgent, deleteAgent as sdkDeleteAgent, deleteUser as sdkDeleteUser, getAgents, getUser as sdkGetUser,
+  getUserUsages as sdkGetUserUsages, getUsers, suspendAgent as sdkSuspendAgent, suspendUser as sdkSuspendUser,
+  unlockAgent as sdkUnlockAgent, unlockUser as sdkUnlockUser, unsuspendAgent as sdkUnsuspendAgent,
+  unsuspendUser as sdkUnsuspendUser,
+} from '@thunderid/vue';
 import { config } from './config.js';
 
-// An error message from ThunderID, whose messages are i18n objects with a default value.
-function describeError(data, status) {
-  const text = (message) => (typeof message === 'string' ? message : message?.defaultValue);
-  const title = text(data?.message);
-  const detail = text(data?.description);
-  if (title || detail) {
-    return [title, detail].filter(Boolean).join(': ');
-  }
-  return data?.error_description ?? data?.error ?? `Request failed (${status})`;
-}
+const withToken = (token) => ({ baseUrl: config.thunderidUrl, headers: { Authorization: `Bearer ${token}` } });
 
-async function call(token, method, path, body) {
-  const response = await fetch(`/thunderid${path}`, {
-    method,
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  if (response.status === 204) {
-    return null;
-  }
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new Error(describeError(data, response.status));
-  }
-  return data;
-}
-
-// listAll reads every page of a list endpoint.
-async function listAll(token, path, key) {
+// listAll reads every page of a list.
+async function listAll(list, token, key) {
   const items = [];
   const limit = 100;
   for (let offset = 0; ; offset += limit) {
-    const separator = path.includes('?') ? '&' : '?';
-    const page = await call(token, 'GET', `${path}${separator}limit=${limit}&offset=${offset}`);
+    const page = await list({ ...withToken(token), limit, offset });
     items.push(...(page[key] ?? []));
     if ((page[key] ?? []).length < limit) {
       return items;
@@ -46,50 +27,31 @@ async function listAll(token, path, key) {
   }
 }
 
-// --- the owner: self-service ---------------------------------------------------------------------
-
-export const listMyAgents = (token) => listAll(token, '/users/me/agents', 'agents');
-export const suspendMyAgent = (token, id) => call(token, 'POST', `/users/me/agents/${id}/suspend`);
-export const unsuspendMyAgent = (token, id) => call(token, 'POST', `/users/me/agents/${id}/unsuspend`);
-export const suspendAllMyAgents = (token) => call(token, 'POST', '/users/me/agents/suspend');
-export const deleteMyAgent = (token, id) => call(token, 'DELETE', `/users/me/agents/${id}`);
-
-// --- the administrator -----------------------------------------------------------------------------
-
-export const listUsers = (token) => listAll(token, '/users', 'users');
-export const getUser = (token, id) => call(token, 'GET', `/users/${id}`);
-export const listAgents = (token) => listAll(token, '/agents?include=display', 'agents');
-export const getUserUsages = (token, id) => call(token, 'GET', `/users/${id}/usages`);
-export const deleteUser = (token, id) => call(token, 'DELETE', `/users/${id}`);
-export const deleteAgent = (token, id) => call(token, 'DELETE', `/agents/${id}`);
+export const listUsers = (token) => listAll(getUsers, token, 'users');
+export const listAgents = (token) => listAll(getAgents, token, 'agents');
+export const getUser = (token, userId) => sdkGetUser({ ...withToken(token), userId });
+export const getUserUsages = (token, userId) => sdkGetUserUsages({ ...withToken(token), userId });
+export const deleteUser = (token, userId) => sdkDeleteUser({ ...withToken(token), userId });
+export const deleteAgent = (token, agentId) => sdkDeleteAgent({ ...withToken(token), agentId });
 
 // createStandardAgent registers an agent an administrator manages, as opposed to a personal agent its
 // owner registers. Deleting its owner is refused while it exists.
-export const createStandardAgent = (token, { ouId, ownerId, name }) => call(token, 'POST', '/agents', {
-  ouId,
-  type: 'default',
-  owner: { id: ownerId },
-  description: 'Created from the bank admin dashboard',
-  attributes: { name },
+export const createStandardAgent = (token, { ouId, ownerId, name }) => createAgent({
+  ...withToken(token),
+  payload: {
+    ouId,
+    type: 'default',
+    owner: { id: ownerId },
+    description: 'Created from the bank admin dashboard',
+    attributes: { name },
+  },
 });
 
-// runFlow runs one of ThunderID's administration flows to its end. The flow takes the subject (a user or an
-// agent ID) and, for a suspension, a note of at most 100 characters.
-async function runFlow(token, flowId, subject, operatorNote) {
-  const inputs = { subject };
-  if (operatorNote) {
-    inputs.operatorNote = operatorNote;
-  }
-  const result = await call(token, 'POST', '/flow/execute', { flowId, inputs });
-  if (result.flowStatus !== 'COMPLETE') {
-    throw new Error(result.error ? describeError(result.error, 200) : `The flow ended as ${result.flowStatus}`);
-  }
-  return result;
-}
-
-export const suspendUser = (token, id, note) => runFlow(token, config.flows.userSuspend, id, note);
-export const unsuspendUser = (token, id) => runFlow(token, config.flows.userUnsuspend, id);
-export const unlockUser = (token, id) => runFlow(token, config.flows.userUnlock, id);
-export const suspendAgent = (token, id, note) => runFlow(token, config.flows.agentSuspend, id, note);
-export const unsuspendAgent = (token, id) => runFlow(token, config.flows.agentUnsuspend, id);
-export const unlockAgent = (token, id) => runFlow(token, config.flows.agentUnlock, id);
+// Suspending, lifting and unlocking run ThunderID's administration flows: the SDK finds the flow the server
+// is configured with, and runs it with the subject and, for a suspension, a note of at most 100 characters.
+export const suspendUser = (token, userId, operatorNote) => sdkSuspendUser({ ...withToken(token), userId, operatorNote });
+export const unsuspendUser = (token, userId) => sdkUnsuspendUser({ ...withToken(token), userId });
+export const unlockUser = (token, userId) => sdkUnlockUser({ ...withToken(token), userId });
+export const suspendAgent = (token, agentId, operatorNote) => sdkSuspendAgent({ ...withToken(token), agentId, operatorNote });
+export const unsuspendAgent = (token, agentId) => sdkUnsuspendAgent({ ...withToken(token), agentId });
+export const unlockAgent = (token, agentId) => sdkUnlockAgent({ ...withToken(token), agentId });

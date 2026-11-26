@@ -2,82 +2,64 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
 <script setup>
-import { computed, nextTick, onMounted, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
+import {
+  AgentQueryKeys, PERSONAL_AGENT_KIND, PersonalAgentDetails, PersonalAgentList, getMeAgents, useResourceMutation,
+  useResourceQuery, useThunderID,
+} from '@thunderid/vue';
 import { connectPromptText, setupTextFor, startRegistration, submitRegistration } from '../api.js';
 import { config } from '../config.js';
-import {
-  deleteMyAgent, listMyAgents, suspendAllMyAgents, suspendMyAgent, unsuspendMyAgent,
-} from '../thunderid.js';
-import { notifyError, notifySuccess } from '../toasts.js';
-import ConfirmDialog from './ConfirmDialog.vue';
-import StatusBadge from './StatusBadge.vue';
+import { notifyError } from '../toasts.js';
 
 const props = defineProps({
   session: { type: Object, required: true },
   user: { type: Object, required: true },
 });
 
-// The owner's personal agents, read from ThunderID's self-service API (GET /users/me/agents).
-const agents = ref([]);
-const loaded = ref(false);
-// Failures show as a notification; the list keeps a line saying it could not be loaded.
-const listFailed = ref(false);
-const confirming = ref(null);
-const acting = ref(false);
-const token = () => props.session.accessToken;
+// The owner's personal agents are shown and managed by the ThunderID SDK's components, which call ThunderID's
+// self-service API (/users/me/agents) with the customer's token. Choosing one in the list opens its details,
+// where the owner suspends, resumes, edits or deletes it.
+const selectedId = ref(null);
 
-async function loadAgents() {
-  try {
-    agents.value = await listMyAgents(token());
-    listFailed.value = false;
-  } catch (err) {
-    listFailed.value = true;
-    notifyError('Could not load your assistants', err.message);
-  } finally {
-    loaded.value = true;
-  }
-}
+// The components' text, in the portal's words: the owner's agents are their assistants.
+const preferences = {
+  i18n: {
+    bundles: {
+      'en-US': {
+        translations: {
+          'user.agents.details.client_id': 'Assistant identifier',
+          'user.agents.list.empty': 'You have no assistants yet.',
+          'user.agents.list.error': 'Your assistants could not be loaded.',
+          'user.agents.suspend_all.confirm': 'Suspend all your assistants? Their tokens are revoked at once. You can resume them one by one.',
+          'user.agents.suspend_all.done': 'Assistants suspended: {count}',
+          'user.agents.details.error': 'This assistant could not be loaded.',
+          'user.agents.suspension.owner': 'You suspended this assistant.',
+          'user.agents.suspension.organization': 'The bank suspended this assistant. It stays suspended until an administrator lifts it.',
+          'user.agents.suspension.cascade': 'This assistant stays suspended while your account is suspended.',
+          'user.agents.suspend.confirm': 'Suspend {name}? Its tokens are revoked, so it is signed out of the bank at once. You can resume it later.',
+          'user.agents.unsuspend.action': 'Resume',
+          'user.agents.action.error': 'That did not work. Please try again.',
+          'user.agents.edit.title': 'Edit assistant',
+          'user.agents.delete.action': 'Delete assistant',
+          'user.agents.delete.confirm': 'Delete {name}? This removes the assistant and its credentials permanently. It cannot be undone.',
+        },
+      },
+    },
+  },
+};
 
-const heldByOwner = (agent) => (agent.status?.details?.appliedBy ?? []).includes('owner');
-const heldByBank = (agent) => (agent.status?.details?.appliedBy ?? []).includes('organization');
-const anySuspendable = computed(() => agents.value.some((agent) => !heldByOwner(agent)));
-
-// run does one of the owner's actions, then reloads the list so the status shown is ThunderID's. The outcome
-// shows as a notification: `done` ({ title, message }, or a function of the result that returns one) when it
-// worked, titled `failure` when it did not.
-async function run(action, done, failure) {
-  acting.value = true;
-  try {
-    const result = await action();
-    const { title, message } = typeof done === 'function' ? done(result) : done;
-    notifySuccess(title, message);
-    await loadAgents();
-  } catch (err) {
-    notifyError(failure, err.message);
-  } finally {
-    acting.value = false;
-    confirming.value = null;
-  }
-}
-
-const suspendOne = (agent) => run(() => suspendMyAgent(token(), agent.id), {
-  title: `${agent.attributes.name} is suspended`,
-  message: 'Its tokens were revoked, and it gets no new ones until you resume it.',
-}, `Could not suspend ${agent.attributes.name}`);
-const resumeOne = (agent) => run(() => unsuspendMyAgent(token(), agent.id), heldByBank(agent)
-  ? {
-    title: `You lifted your suspension of ${agent.attributes.name}`,
-    message: "The bank's suspension stays until an administrator lifts it.",
-  }
-  : { title: `${agent.attributes.name} is active again` }, `Could not resume ${agent.attributes.name}`);
-const suspendAll = () => run(() => suspendAllMyAgents(token()), ({ suspendedCount: count }) => ({
-  title: `${count} assistant${count === 1 ? '' : 's'} suspended`,
-  message: count ? 'Their tokens were revoked.' : '',
-}), 'Could not suspend your assistants');
-const removeOne = (agent) => run(() => deleteMyAgent(token(), agent.id), {
-  title: `${agent.attributes.name} was deleted`,
-  message: 'Its credentials no longer work.',
-}, `Could not delete ${agent.attributes.name}`);
+// Whether the owner has any assistant, which folds the connect card away. The SDK caches its queries by key,
+// so this one, and the list, are read again when anything under ME_AGENTS changes.
+const { baseUrl, instanceId } = useThunderID();
+const probe = useResourceQuery(
+  () => [AgentQueryKeys.ME_AGENTS, { probe: true }],
+  () => getMeAgents({ baseUrl, instanceId, kind: PERSONAL_AGENT_KIND, limit: 1 }),
+);
+const loaded = computed(() => Boolean(probe.data.value) || Boolean(probe.error.value));
+const hasAgents = computed(() => (probe.data.value?.totalResults ?? 0) > 0);
+// Reads the owner's agents again, after a registration or when the owner asks.
+const reload = useResourceMutation(async () => {}, () => [[AgentQueryKeys.ME_AGENTS]]);
+const refreshAgents = () => reload.mutate(undefined);
 
 const step = ref(null);
 const values = ref({});
@@ -98,9 +80,6 @@ const toolkitUrl = `https://localhost:${config.agentPort}`;
 // Once the owner has agents, connecting another assistant folds away to one line. It shows only once the
 // list has loaded, so the page does not jump.
 const connectOpen = ref(false);
-const hasAgents = computed(() => agents.value.length > 0);
-// The owner's list may leave out how an agent signs in; the column shows only when there is something in it.
-const showSignIn = computed(() => agents.value.some((agent) => agent.tokenEndpointAuthMethod || agent.grantTypes?.length));
 
 // showResult brings the result card into view once a registration finishes.
 const resultCard = ref(null);
@@ -160,7 +139,7 @@ async function submit() {
     // The secret, when there is one, is shown once and never stored.
     registered.value = { ...agent, setup: setupTextFor(agent) };
     step.value = null;
-    await loadAgents();
+    refreshAgents();
     showResult();
   } catch (err) {
     notifyError('Registration failed', err.message);
@@ -169,8 +148,6 @@ async function submit() {
     busy.value = false;
   }
 }
-
-onMounted(loadAgents);
 
 async function copy(text, what) {
   await navigator.clipboard.writeText(text);
@@ -267,73 +244,32 @@ async function copy(text, what) {
     <p v-else class="hint">The bank's assistant toolkit signs in with a key, so it cannot use an assistant with a client secret. Give the assistant identifier and client secret to your own assistant.</p>
   </section>
 
-  <section class="card">
-    <div class="row">
-      <div>
-        <h2>Your assistants</h2>
-        <p class="muted">Suspend an assistant to stop it at once: its tokens are revoked and it gets no new ones. Resume it when you are ready. Deleting it removes it for good.</p>
-      </div>
-      <div class="actions">
-        <button class="secondary" :disabled="acting" @click="loadAgents">Refresh</button>
-        <button class="secondary" :disabled="acting || !anySuspendable" @click="confirming = { kind: 'suspendAll' }">Suspend all</button>
-      </div>
-    </div>
-    <p v-if="!loaded" class="muted">Loading…</p>
-    <p v-else-if="!agents.length && listFailed" class="muted">Your assistants could not be loaded.</p>
-    <p v-else-if="!agents.length" class="muted">You have no assistants yet.</p>
-    <table v-else-if="agents.length">
-      <thead><tr><th>Name</th><th>Status</th><th v-if="showSignIn">Sign-in</th><th></th></tr></thead>
-      <tbody>
-        <tr v-for="a in agents" :key="a.id">
-          <td>
-            {{ a.attributes.name }}
-            <div class="hint">Assistant identifier <code>{{ a.clientId }}</code></div>
-          </td>
-          <td><StatusBadge :status="a.status" audience="owner" /></td>
-          <td v-if="showSignIn" class="hint">
-            {{ a.tokenEndpointAuthMethod }}<br>
-            {{ (a.grantTypes ?? []).join(', ') }}
-          </td>
-          <td class="actions-cell">
-            <button v-if="!heldByOwner(a)" class="link" :disabled="acting" @click="confirming = { kind: 'suspend', agent: a }">Suspend</button>
-            <button v-else class="link" :disabled="acting" @click="resumeOne(a)">Resume</button>
-            <button class="link danger-text" :disabled="acting" @click="confirming = { kind: 'delete', agent: a }">Delete</button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
-    <p v-if="agents.some(heldByBank)" class="hint">An assistant the bank suspended stays suspended until an administrator lifts it, even if you resume it.</p>
+  <section class="card assistants">
+    <PersonalAgentDetails
+      v-if="selectedId"
+      :agent-id="selectedId"
+      :preferences="preferences"
+      editable
+      deletable
+      suspendable
+      @deleted="selectedId = null"
+    >
+      <template #actions>
+        <button class="secondary" @click="selectedId = null">Back to your assistants</button>
+      </template>
+    </PersonalAgentDetails>
+    <PersonalAgentList
+      v-else
+      title="Your assistants"
+      :preferences="preferences"
+      description="Suspend an assistant to stop it at once: its tokens are revoked and it gets no new ones. Resume it when you are ready. Choose an assistant to see it, edit it or delete it."
+      suspendable
+      :limit="10"
+      @select="(agent) => (selectedId = agent.id)"
+    >
+      <template #actions>
+        <button class="secondary" :disabled="reload.isLoading.value" @click="refreshAgents">Refresh</button>
+      </template>
+    </PersonalAgentList>
   </section>
-
-  <ConfirmDialog
-    v-if="confirming?.kind === 'suspend'"
-    :title="`Suspend ${confirming.agent.attributes.name}?`"
-    confirm-label="Suspend"
-    :busy="acting"
-    @confirm="suspendOne(confirming.agent)"
-    @cancel="confirming = null"
-  >
-    Its tokens are revoked, so it is signed out of the bank at once. Its credentials and settings are kept, and you can resume it later.
-  </ConfirmDialog>
-  <ConfirmDialog
-    v-if="confirming?.kind === 'suspendAll'"
-    title="Suspend all your assistants?"
-    confirm-label="Suspend all"
-    :busy="acting"
-    @confirm="suspendAll"
-    @cancel="confirming = null"
-  >
-    Every assistant you have is stopped at once. You can resume them one by one.
-  </ConfirmDialog>
-  <ConfirmDialog
-    v-if="confirming?.kind === 'delete'"
-    :title="`Delete ${confirming.agent.attributes.name}?`"
-    confirm-label="Delete assistant"
-    danger
-    :busy="acting"
-    @confirm="removeOne(confirming.agent)"
-    @cancel="confirming = null"
-  >
-    This removes the assistant and its credentials permanently. It cannot be undone.
-  </ConfirmDialog>
 </template>

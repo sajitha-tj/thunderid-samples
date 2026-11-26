@@ -36,8 +36,8 @@ export default defineConfig(({ command, mode }) => {
   };
 
   // The browser talks only to this dev server. ThunderID's flow endpoint, the bank API and the agent toolkit
-  // downloads are proxied. The ThunderID Vue SDK calls ThunderID directly, so the `cors` server config allows
-  // this origin.
+  // downloads are proxied. The ThunderID Vue SDK, including its personal agent components and management API
+  // calls, calls ThunderID directly, so the `cors` server config allows this origin.
   const toThunderID = { target: thunderidUrl, changeOrigin: true, secure: false };
 
   return {
@@ -48,8 +48,8 @@ export default defineConfig(({ command, mode }) => {
       strictPort: true,
       proxy: {
         '/flow/execute': toThunderID,
-        // The owner's self-service calls and the dashboard's management calls: /thunderid/users/me/agents
-        // reaches ThunderID's /users/me/agents.
+        // The portal's startup check (thunderidCheck.js) reads ThunderID's discovery document through
+        // /thunderid, to tell a ThunderID that is down from one that does not allow this origin.
         '/thunderid': { ...toThunderID, rewrite: (path) => path.replace(/^\/thunderid/, '') },
         '/api': { target: bankApiUrl, changeOrigin: true },
         '/agent': { target: bankApiUrl, changeOrigin: true },

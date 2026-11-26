@@ -309,8 +309,10 @@ sequenceDiagram
     T-->>A: unauthorized_client
 ```
 
-The owner suspends an assistant through ThunderID's self-service API (`/users/me/agents`). The bank's
-administrator uses ThunderID's built-in administration flows, since the management API has no endpoints for this:
+The owner manages their assistants in the portal with the Vue SDK's `PersonalAgentList` and
+`PersonalAgentDetails` components, which call ThunderID's self-service API (`/users/me/agents`). The bank's
+administrator uses ThunderID's built-in administration flows, which the SDK finds in the server's configuration and
+runs, since the management API has no endpoints for this:
 Default Agent Suspend for the assistant, and Default User Suspend for the owner, whose personal agents are
 suspended with them. Each party's suspension is a separate hold, and each party lifts only its own. Once no hold is
 left, the assistant can get tokens again after a new `login`. Its old tokens stay revoked.
@@ -340,8 +342,8 @@ personal-agents/
 │       ├── CustomerZone.vue          ThunderIDProvider for customers
 │       ├── AdminZone.vue             ThunderIDProvider for the administrator
 │       ├── api.js                    Bank API calls, and the registration flow behind Register manually
-│       ├── thunderid.js              ThunderID's self-service and management API calls
-│       ├── components/               Account, banking and Assistants pages
+│       ├── thunderid.js              The admin dashboard's management API calls, through the SDK
+│       ├── components/               Account, banking and Assistants pages (the SDK's personal agent components)
 │       └── admin/                    The admin dashboard
 ├── backend/                          The Sample Bank API, at http://localhost:4000
 │   ├── server.mjs                    Routes, and the toolkit's files at /agent
