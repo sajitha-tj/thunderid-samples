@@ -28,6 +28,8 @@ It shows the four things a service needs when customers bring their own agents:
   toolkit's certificate through the system trust store.
 - A running ThunderID quickstart, with its Data Plane at `https://localhost:8090` and its Control Plane at
   `https://localhost:8095`.
+- Free ports for the sample: 4000 and 4443 (the bank), 5173 (the portal), 7070 and 7071 (the agents' sign-in
+  callbacks), 7543 (the Poppy Personal Agent's host), 2525 and 8788 (Sample Email).
 - Your browser trusts ThunderID's local certificate: open `https://localhost:8090` once and accept it.
 
 ## Get the sample
@@ -74,13 +76,15 @@ portal again afterwards.
    quickstart.
 2. Generate a client secret for the bank API, for example with `openssl rand -hex 24`, and set it as
    `BANK_API_CLIENT_SECRET` in `.env` and in `thunderid-config/thunderid-config-cp.env`.
-3. In the Control Plane Console (`https://localhost:8095/console`, or `https://localhost:5193/console` with
+3. Run `node personal-agent/poppy-agent.mjs jwks`, which creates the Poppy Personal Agent's key on first use, and
+   set the line it prints as `POPPY_AGENT_JWKS` in `thunderid-config/thunderid-config-cp.env`.
+4. In the Control Plane Console (`https://localhost:8095/console`, or `https://localhost:5193/console` with
    `make run`), choose **Import / Export**, then **Import**, and import `thunderid-config-cp.yaml` with
    `thunderid-config-cp.env` as its environment variables file.
-4. Once the Control Plane has deployed it, import `thunderid-config-dp.yaml` with `thunderid-config-dp.env` the
+5. Once the Control Plane has deployed it, import `thunderid-config-dp.yaml` with `thunderid-config-dp.env` the
    same way in the Data Plane's Admin Console (`https://localhost:8090/console`, or
    `https://localhost:5192/console` with `make run`).
-5. With `make run`, set `THUNDERID_GATE_URL=https://localhost:5190/gate` in `.env`.
+6. With `make run`, set `THUNDERID_GATE_URL=https://localhost:5190/gate` in `.env`.
 
 `thunderid-config-cp.env` shares its variable names with `.env`, so change a shared value in both files.
 `thunderid-config-dp.env` holds the IDs of the quickstart's administrator and their Service Desk Administrators
@@ -147,6 +151,32 @@ Sign in as the bank's administrator and see how suspending and deleting a user r
 The **Activity** panel lists what each action changed. The dashboard calls ThunderID's management API, whose
 token is for a different audience than the bank's, which is why ThunderID asks twice. Deleted demo users come back
 when you run `npm run setup` again.
+
+### Connect a Personal Agent with the Personal Agent Protocol
+
+The bank also speaks the [Personal Agent Protocol](https://personalagentprotocol.org/docs/1.0/spec) (Poppy). On its
+https domain, `localhost:4443`, it publishes `/.well-known/poppy.json`, and any Personal Agent that implements Poppy
+can find the bank's sign-in and API from the domain alone. The portal's **For agents** page,
+[localhost:5173/for-agents](http://localhost:5173/for-agents), shows the bank's guide for personal agents, which
+agents read as plain text at `/agent.txt`. It tells an agent how to reach the bank over Poppy, what the bank offers,
+how to send money safely, and its rules. Nothing is installed in the agent.
+
+An agent with no Poppy support of its own, such as Claude Code, uses the Poppy client the sample brings, in
+`personal-agent/`, which the guide names. The client knows nothing about the bank. The bank accepts it because
+`npm run setup` pre-registered it in ThunderID from its client metadata document. No registration step or approval
+email is needed.
+
+1. In a new terminal, in any folder, start `claude` and ask: "Read http://localhost:5173/agent.txt, then check my
+   balance at Sample Bank."
+2. The agent discovers the bank, finds it isn't signed in there, and asks to sign in with `bank:read`. Agree.
+3. When the browser opens, sign in as `john` / `john` and allow `bank:read`. The consent page names the agent's
+   host, `localhost`, and warns that the agent returns to your device.
+4. The agent answers with john's balance. Then ask "Send 25 to Bob for lunch." Following the guide, it asks you to
+   approve `bank:write` too, which can't be undone, and confirms the transfer before it makes it.
+
+The bank's output shows each Poppy request, and the Session the agent started. The transfer shows **Assistant** in
+the portal. Ask the agent to sign out of the bank to revoke its access. To start over, delete
+`personal-agent/.state`.
 
 ## How it works
 
@@ -255,7 +285,7 @@ only the permissions the owner both has and approved:
 {
   "sub": "<the owner's user ID>",
   "act": { "sub": "<the agent's ID>" },
-  "aud": "https://bank.sample.local/api",
+  "aud": "https://localhost:4443",
   "scope": "openid bank:read bank:write"
 }
 ```
@@ -317,12 +347,69 @@ Default Agent Suspend for the assistant, and Default User Suspend for the owner,
 suspended with them. Each party's suspension is a separate hold, and each party lifts only its own. Once no hold is
 left, the assistant can get tokens again after a new `login`. Its old tokens stay revoked.
 
+### 6. A Personal Agent under the Personal Agent Protocol
+
+A Poppy Personal Agent finds the bank from its domain, signs the User in with ordinary OAuth, and signs every API
+request with a Session header. ThunderID is the bank's issuer.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant P as Personal Agent
+    participant U as User's browser
+    participant B as Bank (localhost:4443)
+    participant T as ThunderID
+    participant H as Agent's host (localhost:7543)
+
+    P->>B: GET /.well-known/poppy.json
+    B-->>P: Sample Bank, its scopes, its OpenAPI description
+    P->>B: GET /.well-known/oauth-protected-resource
+    B-->>P: Issuer: ThunderID
+    P->>T: GET /.well-known/oauth-authorization-server
+    T-->>P: Endpoints, grants
+    P->>U: Open the authorization request, as client https://localhost:7543/client.json
+    U->>T: Sign in as the User, approve bank:read
+    T-->>U: Redirect to http://127.0.0.1:7071/callback with a code and iss
+    U->>P: The code
+    P->>T: Token request: code, PKCE verifier, client assertion for the issuer
+    T-->>P: Access and refresh tokens for https://localhost:4443
+    P->>B: GET /api/account, with Poppy-Session and the access token
+    B->>H: Fetch the agent's client metadata and public key set
+    B->>B: Check the delegation, the Session JWT, and that it binds this request and token
+    B->>T: Introspect the token
+    B-->>P: The account
+```
+
+- **Discovery.** The agent uses the document only if `organization.domain` is the host that served it, and only if
+  ThunderID's metadata matches the issuer the bank names. Poppy also asks the issuer to list the domain in
+  `protected_resources`, which ThunderID does not publish yet, so the agent accepts that gap only while
+  `POPPY_ALLOW_UNLISTED_ISSUER` is true, and says so in its output.
+- **Agent identity.** The agent's client ID, `https://localhost:7543/client.json`, is its client metadata document,
+  which `personal-agent/host.mjs` serves with its public key set. ThunderID refuses to fetch documents and key sets
+  from loopback addresses, so the pre-registered application holds the same public key inline, and ThunderID
+  never fetches anything from the agent at runtime.
+- **Sign-in.** Direct Sign-In is the authorization code grant with PKCE, `prompt=consent`, and a check of the `iss`
+  in the response. The agent asks for a token for the bank's domain (`resource=https://localhost:4443`), which is
+  the bank API's resource identifier in ThunderID.
+- **Guide.** The bank serves its guide for personal agents at `/agent.txt`, from `backend/agent-guide.txt`, with
+  its domain and the path of the sample's Poppy client filled in. It is the bank's content: it explains how to use
+  the API, and grants nothing.
+- **Sessions.** The agent gives the User a random User ID for the bank, and signs each request's Session JWT with a
+  short-lived key that a delegation, signed by its published key, vouches for. The bank checks the delegation and
+  the JWT, that they are for this request and the bank's issuer, and that the access token was issued to the same
+  agent. The token's `client_id` is the agent, which the bank records on transfers.
+
+The bank's side is in `backend/poppy.mjs`, and the agent's in `personal-agent/`.
+
 ### What this sample does not do
 
 - **Revocation reaches the bank only through introspection.** The bank asks ThunderID on every request; nothing is
   pushed to it.
 - **No refresh tokens for the assistant.** The registration gives it only the authorization code grant, so the
   owner signs it in again when its token expires.
+- **The Poppy Personal Agent implements Direct Sign-In and OpenAPI calls only.** It has no Device Sign-In,
+  Pushed Authorization Requests, DPoP, conversations, browser join, MCP, tasks or skills. The bank publishes no Company Agent or
+  website for it.
 
 ## Where things are
 
@@ -331,7 +418,7 @@ personal-agents/
 ├── .env.example                      Every setting the sample reads, with a comment for each
 ├── scripts/
 │   ├── setup.mjs                     npm run setup: creates .env and imports the ThunderID resources
-│   └── start.mjs                     npm start: runs the portal, the bank API and email server
+│   └── start.mjs                     npm start: runs the portal, the bank API, email server and agent's host
 ├── thunderid-config/
 │   ├── thunderid-config-cp.yaml      Control Plane import: applications, flows, resource server, Sample Email, cors
 │   ├── thunderid-config-dp.yaml      Data Plane import: users, roles, and an org-owned agent
@@ -339,19 +426,26 @@ personal-agents/
 ├── bank-portal/                      The Sample Bank portal, in Vue, at http://localhost:5173
 │   ├── vite.config.js                Dev server: passes the browser its settings, proxies the bank API and ThunderID
 │   └── src/
+│       ├── ForAgents.vue             The For agents page: the bank's guide for personal agents
 │       ├── CustomerZone.vue          ThunderIDProvider for customers
 │       ├── AdminZone.vue             ThunderIDProvider for the administrator
 │       ├── api.js                    Bank API calls, and the registration flow behind Register manually
 │       ├── thunderid.js              The admin dashboard's management API calls, through the SDK
 │       ├── components/               Account, banking and Assistants pages (the SDK's personal agent components)
 │       └── admin/                    The admin dashboard
-├── backend/                          The Sample Bank API, at http://localhost:4000
-│   ├── server.mjs                    Routes, and the toolkit's files at /agent
+├── backend/                          The Sample Bank API, at http://localhost:4000 and https://localhost:4443
+│   ├── server.mjs                    Routes, the toolkit's files at /agent, and the guide at /agent.txt
+│   ├── agent-guide.txt               The bank's guide for personal agents
 │   ├── auth.mjs                      Token checks: signature, audience, introspection, scopes
+│   ├── poppy.mjs                     poppy.json, resource metadata, OpenAPI, and the Poppy-Session check
 │   ├── store.mjs                     Accounts in data/accounts.json
 │   └── agent/
 │       ├── bank-agent.mjs            The assistant's toolkit: register, login, bank calls
 │       └── SKILL.md                  The assistant's skill, in the Agent Skills format
+├── personal-agent/                   A Poppy client that knows no company, for agents with no Poppy support of their own
+│   ├── identity.mjs                  Its client ID, key, client metadata document and settings
+│   ├── host.mjs                      Serves its client metadata document and public key at https://localhost:7543
+│   └── poppy-agent.mjs               The client: discover, sign-in, call, sign-out
 ├── smtp-server/                      Sample Email: SMTP on 127.0.0.1:2525, inbox at http://127.0.0.1:8788
 └── docs/images/                      The images in this README
 ```

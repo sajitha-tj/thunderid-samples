@@ -4,3 +4,7 @@ dist/
 backend/data/
 backend/agent/.keys/
 backend/agent/.state/
+backend/.certs/
+personal-agent/.keys/
+personal-agent/.state/
+personal-agent/.certs/

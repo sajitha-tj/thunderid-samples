@@ -7,6 +7,7 @@ import AdminZone from './AdminZone.vue';
 import UsersView from './admin/UsersView.vue';
 import UserDetail from './admin/UserDetail.vue';
 import AgentsView from './admin/AgentsView.vue';
+import ForAgents from './ForAgents.vue';
 
 // The customer pages and the admin dashboard are two zones. Each has its own ThunderIDProvider, because
 // each signs in for a different audience: the bank API for customers, ThunderID's management API for
@@ -15,6 +16,7 @@ export const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/', component: CustomerZone },
+    { path: '/for-agents', component: ForAgents },
     {
       path: '/admin',
       component: AdminZone,

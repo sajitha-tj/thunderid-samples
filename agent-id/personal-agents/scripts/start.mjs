@@ -1,8 +1,8 @@
 // Copyright 2026 The ThunderID Authors
 // SPDX-License-Identifier: Apache-2.0
 
-// Runs the bank API, the portal and Sample Email together (run npm install first). Ctrl+C stops them
-// all, and if one exits the others stop.
+// Runs the bank API, the portal, Sample Email and the sample Personal Agent's host together (run npm install
+// first). Ctrl+C stops them all, and if one exits the others stop.
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -23,6 +23,7 @@ const services = [
   { name: 'backend', color: 36, cwd: 'backend', args: ['start'] },
   { name: 'portal ', color: 35, cwd: 'bank-portal', args: ['run', 'dev'] },
   { name: 'email  ', color: 33, cwd: 'smtp-server', args: ['start'] },
+  { name: 'agent  ', color: 32, cwd: 'personal-agent', command: process.execPath, args: ['host.mjs'] },
 ];
 
 const children = [];
@@ -40,7 +41,7 @@ function stopAll(code) {
 }
 
 for (const service of services) {
-  const child = spawn(npm, service.args, { cwd: join(root, service.cwd), env: process.env });
+  const child = spawn(service.command ?? npm, service.args, { cwd: join(root, service.cwd), env: process.env });
   const prefix = `\x1b[${service.color}m[${service.name}]\x1b[0m `;
   const relay = (stream, target) => {
     let pending = '';

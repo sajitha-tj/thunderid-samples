@@ -35,8 +35,8 @@ export default defineConfig(({ command, mode }) => {
     agentPort: setting('BANK_AGENT_PORT'),
   };
 
-  // The browser talks only to this dev server. ThunderID's flow endpoint, the bank API and the agent toolkit
-  // downloads are proxied. The ThunderID Vue SDK, including its personal agent components and management API
+  // The browser talks only to this dev server. ThunderID's flow endpoint, the bank API, the agent toolkit
+  // downloads and the guide for personal agents (/agent.txt, under /agent) are proxied. The ThunderID Vue SDK, including its personal agent components and management API
   // calls, calls ThunderID directly, so the `cors` server config allows this origin.
   const toThunderID = { target: thunderidUrl, changeOrigin: true, secure: false };
 

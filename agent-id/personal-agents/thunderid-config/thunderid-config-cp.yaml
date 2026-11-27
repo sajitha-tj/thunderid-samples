@@ -18,6 +18,8 @@
 #     register itself, and the registration approval flow it calls, which emails the owner a magic link and
 #     asks for their password.
 #   - The Sample Bank API application, the bank API's own client, which it introspects tokens with.
+#   - The Sample Personal Agent application: a Personal Agent under the Personal Agent Protocol (Poppy),
+#     pre-registered from its client metadata document, so it can sign customers in to the bank's Poppy domain.
 #   - Sample Email, the sample's mail catcher, as an email connection, which the approval email goes through.
 #   - Allows the portal's origin to call ThunderID from the browser (the cors server configuration).
 
@@ -1462,6 +1464,47 @@ fromName: Sample Bank
 tls: none
 authentication:
   type: none
+
+---
+# --- a Personal Agent, pre-registered from its client metadata document ---------
+#
+# The sample Personal Agent (personal-agent/) uses the Personal Agent Protocol: its client ID is the URL of its client
+# metadata document (CIMD), and it authenticates with private_key_jwt. A Poppy Company decides which Personal Agents
+# it accepts, and the bank accepts this one by registering it here, with the values its document declares. ThunderID
+# never fetches the document at runtime. The agent publishes its key at a jwks_uri on localhost, and ThunderID refuses
+# to fetch a client's key set from a loopback or private address, so the application holds the same public key set
+# inline: `npm run setup` reads it from the agent.
+# The agent signs customers in through the same flow as the bank's assistants, which shows ThunderID's consent page.
+
+resource_type: application
+id: 01990000-ba4c-7000-8000-000000000005
+name: Sample Personal Agent
+description: A Personal Agent that uses the Personal Agent Protocol, pre-registered from its client metadata document
+type: custom
+ouHandle: default
+projectId: 01900000-0000-7000-8000-000000000002
+logoUrl: "emoji:🤖"
+authFlowHandle: sample-bank-assistant-sign-in-flow
+allowedUserTypes:
+  - person
+inboundAuthConfig:
+  - type: oauth2
+    config:
+      clientId: {{.POPPY_AGENT_CLIENT_ID}}
+      clientIdMetadataDocument: true
+      redirectUris:
+        - {{.POPPY_AGENT_REDIRECT_URI}}
+      grantTypes:
+        - authorization_code
+        - refresh_token
+      responseTypes:
+        - code
+      pkceRequired: true
+      tokenEndpointAuthMethod: private_key_jwt
+      publicClient: false
+      certificate:
+        type: JWKS
+        value: '{{.POPPY_AGENT_JWKS}}'
 
 ---
 # --- the bank API's own client --------------------------------------------------

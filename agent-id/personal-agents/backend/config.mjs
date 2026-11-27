@@ -24,4 +24,14 @@ export const config = {
   // What the assistant's toolkit needs, which the bank serves it as /agent/config.json.
   registrationAppId: setting('BANK_REGISTRATION_APP_ID'),
   agentPort: Number(setting('BANK_AGENT_PORT')),
+  // The bank's domain under the Personal Agent Protocol (Poppy): where it publishes poppy.json, over https.
+  poppyUrl: setting('BANK_POPPY_URL'),
+  // Lets the bank fetch a Personal Agent's client metadata from a loopback address, as this local sample needs.
+  // Poppy forbids it unless configured on purpose.
+  allowLocal: process.env.POPPY_ALLOW_LOCAL === 'true',
 };
+
+// A Personal Agent asks ThunderID for a token for the bank's domain, so the bank API's resource identifier is it.
+if (config.audience !== new URL(config.poppyUrl).origin) {
+  throw new Error(`BANK_API_RESOURCE (${config.audience}) must be the origin of BANK_POPPY_URL (${new URL(config.poppyUrl).origin}). See .env.example.`);
+}

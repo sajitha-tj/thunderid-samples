@@ -3,7 +3,7 @@
 
 <script setup>
 import { ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { RouterLink, useRouter } from 'vue-router';
 import { SignInButton } from '@thunderid/vue';
 import { provideSession } from './session.js';
 import AccountSection from './components/AccountSection.vue';
@@ -36,9 +36,12 @@ watch(user, (current) => {
       <span class="logo">◆</span>
       <span>Sample Bank</span>
     </div>
-    <div v-if="user" class="who">
-      <span>{{ user.givenName ?? user.username ?? 'Signed in' }}</span>
-      <button class="secondary" @click="signOut()">Sign out</button>
+    <div class="who">
+      <RouterLink class="topbar-link" to="/for-agents">For agents</RouterLink>
+      <template v-if="user">
+        <span>{{ user.givenName ?? user.username ?? 'Signed in' }}</span>
+        <button class="secondary" @click="signOut()">Sign out</button>
+      </template>
     </div>
   </header>
 

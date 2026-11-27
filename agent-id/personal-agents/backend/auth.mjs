@@ -61,7 +61,7 @@ function postForm(url, form) {
 let discovery;
 let keys = new Map();
 
-async function loadDiscovery() {
+export async function loadDiscovery() {
   if (!discovery) {
     discovery = await getJSON(`${config.thunderidUrl}/.well-known/openid-configuration`);
   }
@@ -123,10 +123,29 @@ async function isActive(token) {
 }
 
 export class AuthError extends Error {
-  constructor(status, code, message) {
+  // scope is the permission the request needs. tokenMissing marks a request that carried no access token, whose
+  // challenge has no error code (RFC 6750 §3.1).
+  constructor(status, code, message, { scope, tokenMissing = false } = {}) {
     super(message);
     this.status = status;
     this.code = code;
+    this.scope = scope;
+    this.tokenMissing = tokenMissing;
+  }
+
+  // challenge is the WWW-Authenticate value of an access token error, or null for any other error.
+  challenge() {
+    if (this.status !== 401 && this.status !== 403) {
+      return null;
+    }
+    const params = [];
+    if (!this.tokenMissing) {
+      params.push(`error="${this.code}"`);
+    }
+    if (this.scope) {
+      params.push(`scope="${this.scope}"`);
+    }
+    return `Bearer${params.length ? ` ${params.join(', ')}` : ''}`;
   }
 }
 
@@ -175,6 +194,6 @@ export const PERMISSION_WRITE = 'bank:write';
 
 export function requirePermission(caller, permission) {
   if (!caller.permissions.includes(permission)) {
-    throw new AuthError(403, 'insufficient_scope', `${permission} is required`);
+    throw new AuthError(403, 'insufficient_scope', `${permission} is required`, { scope: permission });
   }
 }

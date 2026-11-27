@@ -6,8 +6,9 @@
 //   1. creates .env from .env.example if there is none, with a new client secret for the bank API;
 //   2. checks that the quickstart's Data Plane and Control Plane are up;
 //   3. signs in to both as ThunderID's administrator;
-//   4. imports thunderid-config/thunderid-config-cp.yaml into the Control Plane, with the values in .env, and waits
-//      for the Control Plane to deploy it to the Data Plane;
+//   4. imports thunderid-config/thunderid-config-cp.yaml into the Control Plane, with the values in .env and the sample
+//      Personal Agent's client ID, redirect URI and public key, and waits for the Control Plane to deploy it to the
+//      Data Plane;
 //   5. imports thunderid-config/thunderid-config-dp.yaml into the Data Plane, for the administrator and the
 //      administrators' group it finds there;
 //   6. checks that ThunderID lets the portal call it from the browser.
@@ -220,7 +221,15 @@ const currentVersion = async () => {
 };
 const before = await currentVersion();
 // The variables of thunderid-config-cp.yaml have the same names as the sample's .env, which is the source of truth.
-await importFile(cp, cpSession.token, 'thunderid-config-cp.yaml', env);
+// The sample Personal Agent is pre-registered with the values its client metadata document declares, and its public
+// key set, created now if it has none. It reads its settings from .env, so it is loaded once .env is ready.
+const agent = await import('../personal-agent/identity.mjs');
+await importFile(cp, cpSession.token, 'thunderid-config-cp.yaml', {
+  ...env,
+  POPPY_AGENT_CLIENT_ID: agent.clientId,
+  POPPY_AGENT_REDIRECT_URI: agent.redirectUri,
+  POPPY_AGENT_JWKS: JSON.stringify(agent.loadKeys().jwks),
+});
 
 // The Control Plane deploys a new configuration version to every Data Plane. An import that changed nothing makes no
 // new version, so after a few seconds the current one counts too.
@@ -273,6 +282,7 @@ const links = [
   ['Portal', env.BANK_PORTAL_URL, 'john / john (also carol / carol, bob / bob)'],
   ['Admin dashboard', `${env.BANK_PORTAL_URL}/admin`, `${admin.username}, ThunderID's administrator`],
   ['Sample Email', `http://${env.INBOX_HOST}:${env.INBOX_PORT}`, 'the approval emails'],
+  ['Poppy domain', `${env.BANK_POPPY_URL}/.well-known/poppy.json`, 'what a Personal Agent discovers'],
 ];
 const width = Math.max(...links.map(([, url]) => url.length));
 console.log('Run `npm start`, and open:');
