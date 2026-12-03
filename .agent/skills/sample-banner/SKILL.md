@@ -53,7 +53,7 @@ To add a logo:
      alone, which is unique across areas: `quickstarts/quickstart-react` renders to
      `quickstart-react.png`.
    - `alt`: the image alt text, `ThunderID <Technology> <Quickstart|Sample>`.
-   - `badge`: `QUICKSTART`, `INTEGRATION`, `PATTERN`, `SELF-SERVICE SAMPLE`, `MANAGEMENT SAMPLE`, or `B2B SAMPLE`, matching the area.
+   - `badge`: `QUICKSTART`, `INTEGRATION`, `PATTERN`, `SELF-SERVICE SAMPLE`, `MANAGEMENT SAMPLE`, `B2B SAMPLE`, or `AGENTS SAMPLE`, matching the area.
    - `logo`: a key in `logos.json`.
    - `title`: short, with the emphasized part wrapped in `<accent>`, for example
      `React <accent>Quickstart</accent>`. It has to fit on one line at 48px.

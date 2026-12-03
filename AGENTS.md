@@ -15,6 +15,7 @@ Samples live at `<area>/<sample>`, exactly two levels deep:
 | `self-service` | Apps where a signed-in user manages their own account | `<app>-<platform>` | `self-service/myaccount-react` |
 | `management` | Apps where an administrator manages an organization's ThunderID resources | `<app>-<platform>` | `management/admin-react` |
 | `b2b` | Apps that serve many business customers, each one an organization | `<app>-<platform>` | `b2b/wayfinder-enterprise-nextjs` |
+| `agent-id` | Apps where AI agents get identities of their own and act for users | `<app>-<platform>` | `agent-id/personal-agents-vue` |
 
 Name a sample in lowercase kebab case, ending with the platform it is built on. The same app on
 another platform is a sibling with its own suffix, such as `self-service/myaccount-vue`, never a
